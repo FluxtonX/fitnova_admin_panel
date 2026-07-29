@@ -83,8 +83,8 @@ const PRESET_TEMPLATES = [
 
 const ChallengeForm = ({
   initialData = null,
-  onSubmit = () => {},
-  onCancel = () => {},
+  onSubmit = () => { },
+  onCancel = () => { },
   isSubmitting = false,
   error = null,
 }) => {
@@ -366,26 +366,35 @@ const ChallengeForm = ({
         />
       </div>
 
-      <div className={styles.formGroup}>
-        <label className={styles.label}>
-          🎵 Assign Audio Track from Meditation Library (Select or enter custom URL below)
+      {/* Audio Track Auto-Detection & Selection (Optional Override) */}
+      <div className={styles.formGroup} style={{ background: 'var(--color-field)', padding: '14px', borderRadius: '12px', border: '1px solid var(--color-border)' }}>
+        <label className={styles.label} style={{ color: '#3b82f6', display: 'flex', alignItems: 'center', gap: '6px', fontWeight: '700' }}>
+          <span>🎵 Audio Tracks: Auto-Detected from Meditation Library</span>
         </label>
-        <select
-          className={styles.select}
-          value={formData.audioUrl}
-          onChange={(e) => setFormData({ ...formData, audioUrl: e.target.value })}
-        >
-          <option value="">
-            {audioLibrary.length === 0
-              ? '-- No Uploaded Audio Tracks Found in Meditation Library --'
-              : '-- No Audio Track Assigned --'}
-          </option>
-          {audioLibrary.map((track) => (
-            <option key={track.id} value={track.audioUrl}>
-              {track.displayName}
-            </option>
-          ))}
-        </select>
+        <p style={{ fontSize: '12px', color: 'var(--color-text-secondary)', marginBottom: '8px', lineHeight: '1.4' }}>
+          Users can automatically choose and play from all audio tracks uploaded in the <strong>Meditation & Sleep Audio</strong> tab! You don't need to manually assign a track unless you want to override the default.
+        </p>
+
+        {audioLibrary.length > 0 && (
+          <div style={{ marginTop: '6px' }}>
+            <label style={{ fontSize: '11px', fontWeight: '600', color: 'var(--color-text-tertiary)' }}>
+              Optional Default Audio Track:
+            </label>
+            <select
+              className={styles.select}
+              value={formData.audioUrl}
+              onChange={(e) => setFormData({ ...formData, audioUrl: e.target.value })}
+              style={{ marginTop: '4px', fontSize: '13px' }}
+            >
+              <option value="">✨ Auto-Detect All Audio Sessions (Recommended)</option>
+              {audioLibrary.map((item) => (
+                <option key={item.id} value={item.audioUrl}>
+                  {item.displayName}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
       </div>
 
       <div className={styles.formGroup}>

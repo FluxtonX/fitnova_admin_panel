@@ -22,11 +22,16 @@ import {
 import SlideOver from '../../components/modals/SlideOver';
 import MeditationForm from '../../components/forms/MeditationForm';
 import ConfirmModal from '../../components/modals/ConfirmModal';
+import CategoryManagerModal from '../../components/modals/CategoryManagerModal';
+import BulkUploadModal from '../../components/forms/BulkUploadModal';
 import {
   getMeditations,
   createMeditation,
   updateMeditation,
   deleteMeditation,
+  patchMeditation,
+  subscribeToMeditations,
+  subscribeToCategories,
   FOCUS_AREA_IMAGES,
 } from '../../services/firebase/meditationService';
 import styles from './MeditationList.module.css';
@@ -66,8 +71,10 @@ const MeditationList = () => {
   const [audioDuration, setAudioDuration] = useState(0);
   const audioRef = useRef(null);
 
-  // Drawer / Form State
+  // Modal States
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
+  const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
   const [editingSession, setEditingSession] = useState(null);
   const [formSubmitting, setFormSubmitting] = useState(false);
   const [formError, setFormError] = useState(null);
@@ -77,7 +84,19 @@ const MeditationList = () => {
   const [deleteLoading, setDeleteLoading] = useState(false);
 
   useEffect(() => {
-    fetchMeditationsData();
+    setLoading(true);
+    const unsubscribe = subscribeToMeditations(
+      (data) => {
+        setSessions(data || []);
+        setLoading(false);
+      },
+      (err) => {
+        console.warn('Real-time meditation subscription error:', err);
+        // Fallback to one-time fetch
+        getMeditations().then((d) => setSessions(d || [])).catch(() => setSessions([])).finally(() => setLoading(false));
+      }
+    );
+    return () => unsubscribe();
   }, []);
 
   const showToast = (text, type = 'success') => {
@@ -85,20 +104,7 @@ const MeditationList = () => {
     setTimeout(() => setToast(null), 4000);
   };
 
-  const fetchMeditationsData = async () => {
-    setLoading(true);
-    try {
-      const data = await getMeditations();
-      setSessions(data || []);
-    } catch (err) {
-      console.warn('Error fetching wellness audio sessions:', err);
-      setSessions([]);
-    } finally {
-      setLoading(false);
-    }
-  };
 
-  // Audio Playback Handling
   const handlePlayTrack = (session) => {
     if (!session.audioUrl) {
       showToast('No audio file associated with this session.', 'error');
@@ -120,10 +126,20 @@ const MeditationList = () => {
 
   useEffect(() => {
     if (currentTrack && audioRef.current) {
+      // Reset position before loading new track
+      audioRef.current.pause();
+      audioRef.current.currentTime = 0;
+      setAudioProgress(0);
+      setAudioCurrentTime(0);
+      setAudioDuration(0);
       audioRef.current.src = currentTrack.audioUrl;
+      audioRef.current.load();
       audioRef.current.play().catch((e) => {
         console.warn('Audio auto-play notice:', e);
         setIsPlaying(false);
+        if (e.name !== 'AbortError') {
+          showToast('Could not play audio. Check the audio URL.', 'error');
+        }
       });
     }
   }, [currentTrack]);
@@ -158,7 +174,11 @@ const MeditationList = () => {
     let result = [...sessions];
 
     if (activeFocus !== 'All') {
-      result = result.filter((s) => (s.focus || s.category || '').toLowerCase() === activeFocus.toLowerCase());
+      const target = activeFocus.toLowerCase();
+      result = result.filter((s) => {
+        const focus = (s.focus || s.category || '').toLowerCase().replace(/-/g, '_');
+        return focus === target || focus.includes(target) || target.includes(focus);
+      });
     }
 
     if (searchTerm.trim()) {
@@ -177,6 +197,8 @@ const MeditationList = () => {
       result.sort((a, b) => (Number(b.duration) || 0) - (Number(a.duration) || 0));
     } else if (sortBy === 'title') {
       result.sort((a, b) => (a.title || a.name || '').localeCompare(b.title || b.name || ''));
+    } else if (sortBy === 'featured') {
+      result.sort((a, b) => (b.isFeatured ? 1 : 0) - (a.isFeatured ? 1 : 0));
     }
 
     return result;
@@ -211,14 +233,9 @@ const MeditationList = () => {
     try {
       if (editingSession) {
         await updateMeditation(editingSession.id, formData);
-        setSessions((prev) =>
-          prev.map((s) => (s.id === editingSession.id ? { ...s, ...formData } : s))
-        );
         showToast(`Audio session "${formData.title}" updated!`);
       } else {
-        const newId = await createMeditation(formData);
-        const newObj = { id: newId, ...formData, createdAt: new Date().toISOString() };
-        setSessions((prev) => [newObj, ...prev]);
+        await createMeditation(formData);
         showToast(`Audio session "${formData.title}" created successfully!`);
       }
       setIsDrawerOpen(false);
@@ -228,6 +245,28 @@ const MeditationList = () => {
       setFormError(err.message || 'Failed to save audio session to Firebase.');
     } finally {
       setFormSubmitting(false);
+    }
+  };
+
+  const handleToggleFeatured = async (session) => {
+    const updatedFeatured = !session.isFeatured;
+    // Optimistic UI update
+    setSessions((prev) =>
+      prev.map((s) => (s.id === session.id ? { ...s, isFeatured: updatedFeatured } : s))
+    );
+    try {
+      await patchMeditation(session.id, { isFeatured: updatedFeatured });
+      showToast(
+        updatedFeatured
+          ? `⭐ "${session.title || session.name}" marked as Daily Featured!`
+          : `"${session.title || session.name}" removed from Featured.`
+      );
+    } catch (err) {
+      // Revert optimistic update
+      setSessions((prev) =>
+        prev.map((s) => (s.id === session.id ? { ...s, isFeatured: session.isFeatured } : s))
+      );
+      showToast(err.message || 'Failed to update featured status.', 'error');
     }
   };
 
@@ -276,10 +315,24 @@ const MeditationList = () => {
           <p>Manage guided meditation sessions, sleep soundscapes, white noise, and ambient audio in one place.</p>
         </div>
 
-        <div className={styles.headerActions}>
+        <div className={styles.headerActions} style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+          <button
+            className="btn secondary"
+            onClick={() => setIsCategoryModalOpen(true)}
+            style={{ display: 'flex', alignItems: 'center', gap: '6px', background: 'var(--color-field)', border: '1px solid var(--color-border)', borderRadius: '10px', padding: '8px 14px', fontWeight: 600, cursor: 'pointer', color: 'var(--color-text-primary)' }}
+          >
+            <span>🏷️ Category Manager</span>
+          </button>
+          <button
+            className="btn secondary"
+            onClick={() => setIsBulkModalOpen(true)}
+            style={{ display: 'flex', alignItems: 'center', gap: '6px', background: 'rgba(99,102,241,0.12)', border: '1px solid rgba(99,102,241,0.3)', color: '#6366f1', borderRadius: '10px', padding: '8px 14px', fontWeight: 700, cursor: 'pointer' }}
+          >
+            <span>☁️ Bulk Audio Upload</span>
+          </button>
           <button className="btn primary" onClick={handleOpenCreate}>
             <Plus size={18} weight="bold" />
-            <span>Upload & Assign Audio</span>
+            <span>Upload Single Audio</span>
           </button>
         </div>
       </div>
@@ -360,6 +413,7 @@ const MeditationList = () => {
             className={styles.sortSelect}
           >
             <option value="newest">Sort: Newest First</option>
+            <option value="featured">Sort: Featured First</option>
             <option value="duration">Sort: Longest Duration</option>
             <option value="title">Sort: Title (A-Z)</option>
           </select>
@@ -385,9 +439,51 @@ const MeditationList = () => {
 
       {/* Content Area */}
       {loading ? (
-        <div style={{ textAlign: 'center', padding: '60px 0', color: 'var(--color-text-secondary)' }}>
-          <p>Loading Meditation & Sleep audio sessions from Firebase...</p>
-        </div>
+        viewMode === 'grid' ? (
+          <div className={styles.grid}>
+            {[1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
+              <div key={i} className={styles.skeletonCard}>
+                <div className={`${styles.skeletonImage} ${styles.shimmer}`} />
+                <div className={styles.skeletonBody}>
+                  <div className={`${styles.skeletonLine} ${styles.skeletonLineTitle} ${styles.shimmer}`} />
+                  <div className={`${styles.skeletonLine} ${styles.skeletonLineText} ${styles.shimmer}`} />
+                  <div className={`${styles.skeletonLine} ${styles.skeletonLineTextShort} ${styles.shimmer}`} />
+                  <div className={styles.skeletonFooter}>
+                    <div className={`${styles.skeletonLine} ${styles.skeletonLineBadge} ${styles.shimmer}`} />
+                    <div className={`${styles.skeletonLine} ${styles.skeletonLineButton} ${styles.shimmer}`} />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className={styles.tableWrapper}>
+            <table className={styles.table}>
+              <thead>
+                <tr>
+                  <th>Session Name</th>
+                  <th>Category</th>
+                  <th>Duration</th>
+                  <th>Guide / Instructor</th>
+                  <th>Audio File</th>
+                  <th style={{ textAlign: 'right' }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[1, 2, 3, 4, 5].map((i) => (
+                  <tr key={i} className={styles.skeletonTr}>
+                    <td><div className={`${styles.skeletonLine} ${styles.shimmer}`} style={{ width: '160px', height: '16px' }} /></td>
+                    <td><div className={`${styles.skeletonLine} ${styles.shimmer}`} style={{ width: '90px', height: '16px' }} /></td>
+                    <td><div className={`${styles.skeletonLine} ${styles.shimmer}`} style={{ width: '50px', height: '16px' }} /></td>
+                    <td><div className={`${styles.skeletonLine} ${styles.shimmer}`} style={{ width: '110px', height: '16px' }} /></td>
+                    <td><div className={`${styles.skeletonLine} ${styles.shimmer}`} style={{ width: '140px', height: '16px' }} /></td>
+                    <td style={{ textAlign: 'right' }}><div className={`${styles.skeletonLine} ${styles.shimmer}`} style={{ width: '50px', height: '16px', marginLeft: 'auto' }} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )
       ) : filteredSessions.length === 0 ? (
         <div style={{ textAlign: 'center', padding: '60px 20px', background: 'var(--color-surface)', borderRadius: '16px', border: '1px dashed var(--color-border)' }}>
           <Waveform size={48} weight="thin" color="var(--color-text-tertiary)" style={{ marginBottom: '12px' }} />
@@ -432,10 +528,18 @@ const MeditationList = () => {
                 </div>
 
                 <div className={styles.cardContent}>
-                  <h3 className={styles.cardTitle}>{session.title || session.name}</h3>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '4px' }}>
+                    <h3 className={styles.cardTitle} style={{ marginBottom: 0 }}>{session.title || session.name}</h3>
+                    {session.status && session.status !== 'active' && (
+                      <span className={`${styles.statusBadge} ${styles[`status_${session.status}`]}`}>
+                        {session.status}
+                      </span>
+                    )}
+                  </div>
                   <p className={styles.cardDesc}>{session.description || 'Guided meditation & sleep audio session for relaxation and inner clarity.'}</p>
 
                   <div className={styles.cardFooter}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', marginTop: '2px' }}>
                     <div className={styles.cardMeta}>
                       <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                         <Clock size={14} /> {session.duration} min
@@ -443,8 +547,38 @@ const MeditationList = () => {
                       <span>•</span>
                       <span>{session.instructor || 'Fitnova Master'}</span>
                     </div>
+                    {session.timeOfDay && session.timeOfDay !== 'any' && (
+                      <span style={{
+                        fontSize: '10px',
+                        fontWeight: '700',
+                        padding: '2px 7px',
+                        borderRadius: '999px',
+                        background: session.timeOfDay === 'morning' ? 'rgba(245,158,11,0.15)' :
+                                    session.timeOfDay === 'afternoon' ? 'rgba(239,68,68,0.12)' :
+                                    session.timeOfDay === 'evening' ? 'rgba(139,92,246,0.15)' :
+                                    'rgba(30,64,175,0.15)',
+                        color: session.timeOfDay === 'morning' ? '#d97706' :
+                               session.timeOfDay === 'afternoon' ? '#dc2626' :
+                               session.timeOfDay === 'evening' ? '#7c3aed' :
+                               '#1d4ed8',
+                      }}>
+                        {session.timeOfDay === 'morning' ? '🌅 Morning' :
+                         session.timeOfDay === 'afternoon' ? '☀️ Afternoon' :
+                         session.timeOfDay === 'evening' ? '🌙 Evening' :
+                         '🌑 Night'}
+                      </span>
+                    )}
+                  </div>
 
                     <div className={styles.cardActions}>
+                      <button
+                        className={styles.actionIconBtn}
+                        onClick={() => handleToggleFeatured(session)}
+                        title={session.isFeatured ? 'Unmark Featured' : 'Mark as Daily Featured Session'}
+                        style={{ color: session.isFeatured ? '#f59e0b' : 'inherit' }}
+                      >
+                        <Star size={16} weight={session.isFeatured ? 'fill' : 'regular'} />
+                      </button>
                       <button className={styles.actionIconBtn} onClick={() => handleOpenEdit(session)} title="Edit Session">
                         <PencilSimple size={16} />
                       </button>
@@ -464,12 +598,13 @@ const MeditationList = () => {
           <table className={styles.table}>
             <thead>
               <tr>
-                <th>Session Name</th>
-                <th>Category</th>
-                <th>Duration</th>
-                <th>Guide / Instructor</th>
-                <th>Audio File</th>
-                <th style={{ textAlign: 'right' }}>Actions</th>
+                    <th>Session</th>
+                    <th>Category</th>
+                    <th>Duration</th>
+                    <th>Guide</th>
+                    <th>Audio</th>
+                    <th>Featured</th>
+                    <th style={{ textAlign: 'right' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -508,19 +643,41 @@ const MeditationList = () => {
                     </td>
                     <td>{session.duration} min</td>
                     <td>{session.instructor || 'Fitnova Master'}</td>
-                    <td style={{ fontSize: '12px', color: 'var(--color-text-tertiary)', maxWidth: '180px', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                      🎵 {fileName}
-                    </td>
-                    <td style={{ textAlign: 'right' }}>
-                      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '6px' }}>
-                        <button className={styles.actionIconBtn} onClick={() => handleOpenEdit(session)}>
-                          <PencilSimple size={16} />
+                    <td style={{ fontSize: '12px', color: 'var(--color-text-tertiary)', maxWidth: '160px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        🎵 {fileName}
+                      </td>
+                      <td>
+                        <button
+                          onClick={() => handleToggleFeatured(session)}
+                          style={{
+                            background: 'transparent',
+                            border: 'none',
+                            cursor: 'pointer',
+                            padding: '4px 8px',
+                            borderRadius: '6px',
+                            color: session.isFeatured ? '#f59e0b' : 'var(--color-text-tertiary)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            fontSize: '12px',
+                            fontWeight: '600',
+                          }}
+                          title={session.isFeatured ? 'Unmark Featured' : 'Mark as Daily Featured'}
+                        >
+                          <Star size={16} weight={session.isFeatured ? 'fill' : 'regular'} />
+                          {session.isFeatured ? 'Featured' : 'Set'}
                         </button>
-                        <button className={`${styles.actionIconBtn} ${styles.actionIconBtnDelete}`} onClick={() => setDeletingSession(session)}>
-                          <Trash size={16} />
-                        </button>
-                      </div>
-                    </td>
+                      </td>
+                      <td style={{ textAlign: 'right' }}>
+                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '6px' }}>
+                          <button className={styles.actionIconBtn} onClick={() => handleOpenEdit(session)} title="Edit">
+                            <PencilSimple size={16} />
+                          </button>
+                          <button className={`${styles.actionIconBtn} ${styles.actionIconBtnDelete}`} onClick={() => setDeletingSession(session)} title="Delete">
+                            <Trash size={16} />
+                          </button>
+                        </div>
+                      </td>
                   </tr>
                 );
               })}
@@ -604,6 +761,21 @@ const MeditationList = () => {
         confirmText="Delete Session"
         isDanger={true}
         loading={deleteLoading}
+      />
+
+      {/* Category Manager Modal */}
+      <CategoryManagerModal
+        isOpen={isCategoryModalOpen}
+        onClose={() => setIsCategoryModalOpen(false)}
+      />
+
+      {/* Bulk Audio Upload Modal */}
+      <BulkUploadModal
+        isOpen={isBulkModalOpen}
+        onClose={() => setIsBulkModalOpen(false)}
+        onSuccess={(count) => {
+          showToast(`Successfully bulk uploaded ${count} audio sessions!`);
+        }}
       />
     </div>
   );

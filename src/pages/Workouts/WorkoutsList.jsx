@@ -13,7 +13,6 @@ import {
   Copy,
   Eye,
   Sparkle,
-  CloudArrowUp,
 } from '@phosphor-icons/react';
 import SlideOver from '../../components/modals/SlideOver';
 import WorkoutForm from '../../components/forms/WorkoutForm';
@@ -24,9 +23,7 @@ import {
   updateWorkout,
   deleteWorkout,
   duplicateWorkout,
-  seedDefaultWorkouts,
 } from '../../services/firebase/workoutService';
-import { syncCloudinaryPresetExercises } from '../../services/firebase/exerciseService';
 import tableStyles from '../../styles/tableLayout.module.css';
 import styles from './WorkoutsList.module.css';
 
@@ -46,8 +43,6 @@ const WorkoutsList = () => {
   const [editingWorkout, setEditingWorkout] = useState(null);
   const [viewingWorkout, setViewingWorkout] = useState(null);
 
-  const [syncing, setSyncing] = useState(false);
-
   useEffect(() => {
     fetchWorkoutsData();
   }, []);
@@ -61,20 +56,6 @@ const WorkoutsList = () => {
       console.error('Failed to load workouts:', err);
     } finally {
       setLoading(false);
-    }
-  };
-
-  const handleSyncCloudinary = async () => {
-    try {
-      setSyncing(true);
-      const count = await syncCloudinaryPresetExercises();
-      await seedDefaultWorkouts();
-      alert(`Success! Synced ${count} Cloudinary video links and generated workouts into Firestore database.`);
-      fetchWorkoutsData();
-    } catch (err) {
-      alert('Cloudinary sync failed: ' + err.message);
-    } finally {
-      setSyncing(false);
     }
   };
 
@@ -239,10 +220,6 @@ const WorkoutsList = () => {
               </button>
             </div>
 
-            <button className="btn secondary" onClick={handleSyncCloudinary} disabled={syncing} title="Sync Cloudinary videos & metadata directly into Firestore">
-              <CloudArrowUp size={18} weight="duotone" /> {syncing ? 'Syncing...' : 'Sync Cloudinary Videos'}
-            </button>
-
             <button className="btn primary" onClick={handleOpenCreate}>
               <Plus size={18} weight="bold" /> Create Workout
             </button>
@@ -279,7 +256,18 @@ const WorkoutsList = () => {
 
       {/* ── 3. Content View (Grid or Table) ── */}
       {loading ? (
-        <div className={styles.emptyState}>Loading workouts from Firestore...</div>
+        <div className={styles.cardsGrid}>
+          {[1, 2, 3, 4, 5, 6].map((i) => (
+            <div key={i} className={styles.skeletonCard}>
+              <div className={`${styles.skeletonHeader} ${styles.shimmer}`} />
+              <div className={styles.skeletonBody}>
+                <div className={`${styles.skeletonLine} ${styles.shimmer}`} style={{ width: '75%', height: '18px' }} />
+                <div className={`${styles.skeletonLine} ${styles.shimmer}`} style={{ width: '100%', height: '14px' }} />
+                <div className={`${styles.skeletonLine} ${styles.shimmer}`} style={{ width: '45%', height: '14px' }} />
+              </div>
+            </div>
+          ))}
+        </div>
       ) : filteredWorkouts.length === 0 ? (
         <div className={styles.emptyState}>
           <PersonSimpleRun size={40} weight="duotone" />

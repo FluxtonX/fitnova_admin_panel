@@ -96,8 +96,6 @@ const Dashboard = () => {
 
   return (
     <div className={styles.dashboard}>
-      <TopBanner user={currentUser} />
-
       {/* Error banner */}
       {error && (
         <div className={styles.errorBanner}>

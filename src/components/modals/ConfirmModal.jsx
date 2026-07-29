@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { Warning, Trash, Check, X } from '@phosphor-icons/react';
 import styles from './ConfirmModal.module.css';
 
@@ -14,7 +15,7 @@ const ConfirmModal = ({
 }) => {
   if (!isOpen) return null;
 
-  return (
+  return createPortal(
     <div className={styles.overlay} onClick={onClose}>
       <div className={styles.modalCard} onClick={(e) => e.stopPropagation()}>
         <button className={styles.closeBtn} onClick={onClose} title="Close">
@@ -53,7 +54,8 @@ const ConfirmModal = ({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
 

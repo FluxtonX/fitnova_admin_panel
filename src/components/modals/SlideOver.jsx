@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from '@phosphor-icons/react';
 import styles from './SlideOver.module.css';
 
@@ -11,10 +12,10 @@ const SlideOver = ({ isOpen, onClose, title, children }) => {
       document.body.style.overflow = 'hidden';
     } else {
       document.body.style.overflow = 'auto';
-      // Delay unmounting to allow animation to complete
+      // Delay unmounting to allow slide-out animation to complete
       const timer = setTimeout(() => {
         setShouldRender(false);
-      }, 300); // Must match transition duration
+      }, 300);
       return () => clearTimeout(timer);
     }
     
@@ -25,7 +26,7 @@ const SlideOver = ({ isOpen, onClose, title, children }) => {
 
   if (!shouldRender) return null;
 
-  return (
+  return createPortal(
     <div className={`${styles.overlay} ${isOpen ? styles.open : ''}`}>
       <div className={styles.backdrop} onClick={onClose} />
       
@@ -41,7 +42,8 @@ const SlideOver = ({ isOpen, onClose, title, children }) => {
           {children}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
 

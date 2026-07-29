@@ -160,47 +160,49 @@ export const extractPublicId = (url) => {
 /**
  * Delete asset directly from Cloudinary using SHA-1 signed request
  */
-export const deleteFromCloudinary = async (publicIdOrUrl, resourceType = 'video') => {
+export const deleteFromCloudinary = async (publicIdOrUrl, resourceType = 'auto') => {
   if (!publicIdOrUrl) return { result: 'error', message: 'No public ID or URL provided' };
 
-  const publicId = publicIdOrUrl.includes('http') ? extractPublicId(publicIdOrUrl) : publicIdOrUrl;
-  if (!publicId) return { result: 'error', message: 'Could not extract Cloudinary public ID' };
+  const extractedId = publicIdOrUrl.includes('http') ? extractPublicId(publicIdOrUrl) : publicIdOrUrl;
+  if (!extractedId) return { result: 'error', message: 'Could not extract Cloudinary public ID' };
 
-  try {
-    const timestamp = Math.floor(Date.now() / 1000);
-    // Cloudinary SHA-1 signature formula: public_id=<public_id>&timestamp=<timestamp><api_secret>
-    const strToSign = `public_id=${publicId}&timestamp=${timestamp}${API_SECRET}`;
-    const signature = await sha1(strToSign);
+  // Try both without extension and with original public_id string
+  const cleanWithoutExt = extractedId.replace(/\.[^/.]+$/, '');
+  const possibleIds = Array.from(new Set([cleanWithoutExt, extractedId]));
 
-    const executeDelete = async (resType) => {
-      const url = `https://api.cloudinary.com/v1_1/${CLOUD_NAME}/${resType}/destroy`;
-      const formData = new FormData();
-      formData.append('public_id', publicId);
-      formData.append('timestamp', timestamp.toString());
-      formData.append('api_key', API_KEY);
-      formData.append('signature', signature);
+  const resourceTypesToTry = resourceType === 'image'
+    ? ['image', 'video', 'raw']
+    : ['video', 'image', 'raw'];
 
-      const response = await fetch(url, {
-        method: 'POST',
-        body: formData,
-      });
-      return await response.json();
-    };
+  for (const pid of possibleIds) {
+    for (const resType of resourceTypesToTry) {
+      try {
+        const timestamp = Math.floor(Date.now() / 1000);
+        const strToSign = `public_id=${pid}&timestamp=${timestamp}${API_SECRET}`;
+        const signature = await sha1(strToSign);
 
-    let result = await executeDelete(resourceType);
-    console.log(`Cloudinary ${resourceType} delete response for "${publicId}":`, result);
+        const url = `https://api.cloudinary.com/v1_1/${CLOUD_NAME}/${resType}/destroy`;
+        const formData = new FormData();
+        formData.append('public_id', pid);
+        formData.append('timestamp', timestamp.toString());
+        formData.append('api_key', API_KEY);
+        formData.append('signature', signature);
 
-    // Fallback: If not found under specified resourceType (e.g. 'video'), try 'image' or vice-versa
-    if (result?.result !== 'ok') {
-      const altType = resourceType === 'video' ? 'image' : 'video';
-      const altResult = await executeDelete(altType);
-      console.log(`Cloudinary ${altType} fallback delete response for "${publicId}":`, altResult);
-      if (altResult?.result === 'ok') return altResult;
+        const response = await fetch(url, {
+          method: 'POST',
+          body: formData,
+        });
+        const json = await response.json();
+        console.log(`Cloudinary delete [${resType}] for "${pid}":`, json);
+
+        if (json?.result === 'ok') {
+          return json;
+        }
+      } catch (err) {
+        console.warn(`Cloudinary deletion attempt failed for "${pid}" under ${resType}:`, err);
+      }
     }
-
-    return result;
-  } catch (error) {
-    console.error('Error during Cloudinary deletion:', error);
-    return { result: 'error', message: error.message };
   }
+
+  return { result: 'not_found', message: 'Asset not found in Cloudinary or already deleted.' };
 };

@@ -35,6 +35,7 @@ const MeditationForm = ({ initialData, onSubmit, onCancel, isSubmitting, serverE
     instructor: 'Fitnova Master',
     tags: '',
     isFeatured: false,
+    timeOfDay: 'any',
     status: 'active',
   });
 
@@ -59,6 +60,7 @@ const MeditationForm = ({ initialData, onSubmit, onCancel, isSubmitting, serverE
         instructor: initialData.instructor || 'Fitnova Master',
         tags: Array.isArray(initialData.tags) ? initialData.tags.join(', ') : initialData.tags || '',
         isFeatured: Boolean(initialData.isFeatured),
+        timeOfDay: initialData.timeOfDay || 'any',
         status: initialData.status || 'active',
       });
     }
@@ -144,7 +146,14 @@ const MeditationForm = ({ initialData, onSubmit, onCancel, isSubmitting, serverE
       );
 
       const computedDuration = res.duration ? Math.ceil(res.duration / 60) : formData.duration;
-      const cleanTitle = file.name.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' ');
+      // Clean up raw filename: remove date prefix (YYYY MM DD / YYYY-MM-DD), domain names, replace _ and - with space
+      const rawName = file.name.replace(/\.[^/.]+$/, ''); // remove extension
+      const cleanTitle = rawName
+        .replace(/^(\d{4}[\s_-]\d{2}[\s_-]\d{2}[\s_-]?)/g, '') // remove date prefix
+        .replace(/www\.[^\s]+/gi, '') // remove domain names
+        .replace(/[-_]/g, ' ') // replace dashes and underscores with spaces
+        .replace(/\s+/g, ' ') // collapse multiple spaces
+        .trim();
 
       setFormData((prev) => ({
         ...prev,
@@ -373,6 +382,22 @@ const MeditationForm = ({ initialData, onSubmit, onCancel, isSubmitting, serverE
       {/* Cover Image Selection */}
       <div className={styles.formGroup}>
         <label className={styles.label}>Cover Image Banner</label>
+
+        {/* Show current image preview prominently when editing */}
+        {formData.imageUrl && (
+          <div style={{ position: 'relative', marginBottom: '10px', borderRadius: '12px', overflow: 'hidden', height: '120px', background: '#111' }}>
+            <img
+              src={formData.imageUrl}
+              alt="Current cover"
+              style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: 0.9 }}
+              onError={(e) => { e.target.style.display = 'none'; }}
+            />
+            <div style={{ position: 'absolute', bottom: '8px', left: '10px', background: 'rgba(0,0,0,0.6)', color: '#fff', fontSize: '11px', fontWeight: '600', padding: '2px 8px', borderRadius: '6px' }}>
+              Current Cover
+            </div>
+          </div>
+        )}
+
         <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '6px' }}>
           {Object.entries(FOCUS_AREA_IMAGES).map(([key, url]) => (
             <div
@@ -384,9 +409,10 @@ const MeditationForm = ({ initialData, onSubmit, onCancel, isSubmitting, serverE
                 borderRadius: '8px',
                 overflow: 'hidden',
                 cursor: 'pointer',
-                border: formData.imageUrl === url ? '2px solid #2563eb' : '1px solid var(--color-border)',
+                border: formData.imageUrl === url ? '2.5px solid #2563eb' : '1px solid var(--color-border)',
                 opacity: formData.imageUrl === url ? 1 : 0.65,
                 flexShrink: 0,
+                transition: 'all 0.15s ease',
               }}
             >
               <img src={url} alt={key} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
@@ -417,6 +443,50 @@ const MeditationForm = ({ initialData, onSubmit, onCancel, isSubmitting, serverE
         />
       </div>
 
+      {/* Time of Day */}
+      <div className={styles.formGroup}>
+        <label className={styles.label} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <span>Best Time to Play 🕐</span>
+        </label>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+          {[
+            { value: 'morning', label: '🌅 Morning', sublabel: '5am–11am', color: '#f59e0b' },
+            { value: 'afternoon', label: '☀️ Afternoon', sublabel: '12pm–5pm', color: '#ef4444' },
+            { value: 'evening', label: '🌙 Evening', sublabel: '6pm–9pm', color: '#8b5cf6' },
+            { value: 'night', label: '🌑 Night', sublabel: '10pm–4am', color: '#1e40af' },
+            { value: 'any', label: '⏰ Any Time', sublabel: 'All day', color: '#10b981' },
+          ].map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              onClick={() => setFormData((prev) => ({ ...prev, timeOfDay: opt.value }))}
+              style={{
+                padding: '8px 14px',
+                borderRadius: '10px',
+                border: `2px solid ${formData.timeOfDay === opt.value ? opt.color : 'var(--color-border)'}`,
+                background: formData.timeOfDay === opt.value ? `${opt.color}15` : 'var(--color-field)',
+                color: formData.timeOfDay === opt.value ? opt.color : 'var(--color-text-secondary)',
+                fontWeight: '700',
+                fontSize: '13px',
+                cursor: 'pointer',
+                transition: 'all 0.15s ease',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                gap: '2px',
+                minWidth: '80px',
+              }}
+            >
+              <span>{opt.label}</span>
+              <span style={{ fontSize: '10px', fontWeight: '500', opacity: 0.75 }}>{opt.sublabel}</span>
+            </button>
+          ))}
+        </div>
+        <p style={{ fontSize: '11px', color: 'var(--color-text-tertiary)', marginTop: '6px' }}>
+          The app will auto-suggest this session at the right time of day.
+        </p>
+      </div>
+
       {/* Tags */}
       <div className={styles.formGroup}>
         <label className={styles.label}>Tags (Comma Separated)</label>
@@ -430,20 +500,44 @@ const MeditationForm = ({ initialData, onSubmit, onCancel, isSubmitting, serverE
         />
       </div>
 
-      {/* Featured Checkbox */}
-      <div className={styles.checkboxGroup}>
-        <label className={styles.checkboxLabel}>
+      {/* Featured Toggle */}
+      <div
+        className={styles.formGroup}
+        style={{
+          background: formData.isFeatured
+            ? 'rgba(245, 158, 11, 0.08)'
+            : 'var(--color-field)',
+          border: `1px solid ${formData.isFeatured ? 'rgba(245,158,11,0.4)' : 'var(--color-border)'}`,
+          borderRadius: '10px',
+          padding: '12px 16px',
+          transition: 'all 0.2s ease',
+        }}
+      >
+        <label
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '12px',
+            cursor: 'pointer',
+            userSelect: 'none',
+          }}
+        >
           <input
             type="checkbox"
             name="isFeatured"
             checked={formData.isFeatured}
             onChange={handleChange}
-            className={styles.checkboxInput}
+            style={{ width: '18px', height: '18px', accentColor: '#f59e0b', cursor: 'pointer', flexShrink: 0 }}
           />
-          <span className={styles.checkboxText}>
-            <Star size={18} weight={formData.isFeatured ? 'fill' : 'regular'} color={formData.isFeatured ? '#F59E0B' : 'currentColor'} />
-            <span>Feature on Home Screen & Recommended Section</span>
-          </span>
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: '700', fontSize: '14px', color: 'var(--color-text-primary)' }}>
+              <Star size={16} weight={formData.isFeatured ? 'fill' : 'regular'} color={formData.isFeatured ? '#f59e0b' : 'var(--color-text-secondary)'} />
+              Mark as Daily Featured Session
+            </div>
+            <div style={{ fontSize: '12px', color: 'var(--color-text-secondary)', marginTop: '2px' }}>
+              This session will appear as the "Daily Mindfulness" hero card in the mobile app.
+            </div>
+          </div>
         </label>
       </div>
 
